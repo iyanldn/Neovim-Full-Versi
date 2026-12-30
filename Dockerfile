@@ -1,58 +1,91 @@
+
+# syntax=docker/dockerfile:1
+
 # ========================
 # Stage 1: Builder
 # ========================
-FROM debian:forky AS builder
+FROM debian:trixie AS builder
 
-ENV container=docker
 ENV DEBIAN_FRONTEND=noninteractive
-ENV CCACHE_DIR=/root/.ccache
-ENV PATH=/usr/lib/ccache:${PATH}
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    git \
+ARG NEOVIM_VERSION
+ARG ZIG_VERSION=0.17.1
+
+# ========================
+# Install Dependencies
+# ========================
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+    ca-certificates \
     curl \
+    git \
+    xz-utils \
     ninja-build \
     gettext \
     cmake \
-    unzip \
     build-essential \
-    libtool \
-    libtool-bin \
-    autoconf \
-    automake \
     pkg-config \
-    python3 \
-    python3-pip \
-    ccache \
-    jq \
-    ca-certificates \
- && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
- && apt-get install -y --no-install-recommends nodejs \
- && apt-get clean \
- && apt-get autoremove -y \
  && rm -rf /var/lib/apt/lists/*
 
-ARG NEOVIM_VERSION
+# ========================
+# Install Zig
+# ========================
+RUN set -eux; \
+    test -n "${ZIG_VERSION}"; \
+    mkdir -p /opt/zig; \
+    curl -fsSL \
+      "https://ziglang.org/download/${ZIG_VERSION}/zig-aarch64-linux-${ZIG_VERSION}.tar.xz" \
+      -o /tmp/zig.tar.xz; \
+    tar -xJf /tmp/zig.tar.xz \
+      --strip-components=1 \
+      -C /opt/zig; \
+    ln -s /opt/zig/zig /usr/local/bin/zig; \
+    test "$(zig version)" = "${ZIG_VERSION}"; \
+    rm -f /tmp/zig.tar.xz
 
-RUN git clone \
-    --depth 1 \
-    --branch "${NEOVIM_VERSION}" \
-    https://github.com/neovim/neovim.git \
-    /neovim
+# ========================
+# Clone Neovim
+# ========================
+RUN set -eux; \
+    test -n "${NEOVIM_VERSION}"; \
+    git clone \
+      --depth 1 \
+      --branch "${NEOVIM_VERSION}" \
+      https://github.com/neovim/neovim.git \
+      /neovim
 
 WORKDIR /neovim
 
+# ========================
+# Build Neovim
+# ========================
 RUN make \
     CMAKE_BUILD_TYPE=Release \
     CMAKE_EXTRA_FLAGS="-DCMAKE_INSTALL_PREFIX=/nvim-arm64"
 
+# ========================
+# Install Neovim
+# ========================
 RUN make install
 
+# ========================
+# Verify Installation
+# ========================
+RUN set -eux; \
+    test -x /nvim-arm64/bin/nvim; \
+    test -d /nvim-arm64/share/nvim/runtime; \
+    /nvim-arm64/bin/nvim --version
+
+# ========================
+# Package Artifacts
+# ========================
 WORKDIR /
 
-RUN tar -czf nvim-arm64.tar.gz nvim-arm64 \
- && sha256sum nvim-arm64.tar.gz > sha256.txt
-
+RUN set -eux; \
+    tar -czf /nvim-arm64.tar.gz -C / nvim-arm64; \
+    cd /; \
+    sha256sum nvim-arm64.tar.gz > sha256.txt; \
+    sha256sum -c sha256.txt
 
 # ========================
 # Stage 2: Final
